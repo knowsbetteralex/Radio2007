@@ -1,7 +1,33 @@
-# Radio2007
+# Radio2007 ♡
+**Alternative radio, straight out of your 2007 playlist.**
 
-Alternative radio, straight out of your 2007 playlist. / Интернет-радио для тех, кто всё ещё в 2007-м.
+[![Android build](https://github.com/knowsbetteralex/Radio2007/actions/workflows/android.yml/badge.svg)](https://github.com/knowsbetteralex/Radio2007/actions/workflows/android.yml)
+**[⬇ Latest APK / Скачать APK](https://github.com/knowsbetteralex/Radio2007/releases/latest)** · [All builds / Сборки](https://github.com/knowsbetteralex/Radio2007/actions) · [Changelog](CHANGELOG.md)
 
-[Latest APK / Скачать APK](https://github.com/knowsbetteralex/Radio2007/releases/latest)
+## English
+A native Android player for alternative rock, emo, screamo, metal, punk, hardcore, goth, shoegaze and related genres.
 
-Android, Java. Station directory: [Radio Browser](https://www.radio-browser.info/).
+- Live station directory from Radio Browser, genre/country filters, text search, favorites and cached catalog.
+- Media3 background playback, system media controls, stream metadata when supplied.
+- Purple Tears, Pink Heartbreak, Black Forest, Soft Forest, automatic genre-based theme.
+- Card and compact Winamp-inspired layouts; portrait and landscape.
+- Animated schematic world map with actual station coordinates when provided. No GPS permission.
+- Station information, bitrate, language, genres and website. Long-press a station to favorite it.
+
+## Русский
+Нативный Android-проигрыватель альтернативного рока, эмо, скримо, металла, панка, хардкора, готики, шугейза и смежных жанров.
+
+- Обновляемый каталог Radio Browser, поиск, фильтры по жанрам и странам, избранное и локальный кэш.
+- Фоновое воспроизведение Media3, системное управление, название трека при наличии метаданных.
+- Четыре скина: фиолетовый эмо, розовый эмо, чёрный лес и милый лес; автоматический выбор по жанру.
+- Карточки или компактный вид в духе Winamp; портретная и альбомная ориентация.
+- Схематическая анимированная карта с реальными координатами, если их передала станция.
+- Информация о станции, сайт, битрейт, язык. Долгое нажатие на станцию добавляет её в избранное.
+
+## Build / Сборка
+Java 17, Android SDK 35, Gradle 8.9, Android Gradle Plugin 8.7.3.
+Run `gradle :app:assembleDebug` or use the Android GitHub Actions workflow.
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+CI builds an installable debug APK. For stable update signing configure a private keystore in the future; debug keys may differ between runners.
+The app does not rebroadcast audio. Streams are played directly from station servers. Directory source: [Radio Browser](https://www.radio-browser.info/); its data and station metadata may be incomplete or inaccurate. HTTP streams are supported for legacy stations. No location permission, no account, no ads added by this app.
