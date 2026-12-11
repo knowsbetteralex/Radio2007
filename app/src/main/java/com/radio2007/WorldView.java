@@ -11,7 +11,7 @@ final class WorldView extends View {
     private Skin skin=Skin.SKINS[0];private Station station;
     private double center=0;
     private ValueAnimator animation;
-    private static final float[][] LAND={
+    static final float[][] LAND={
         {-168,66,-140,72,-104,73,-80,64,-55,51,-66,44,-81,25,-98,19,-115,30,-126,49,-150,60},
         {-82,12,-65,9,-49,-2,-35,-8,-49,-28,-66,-55,-74,-46,-78,-17},
         {-54,60,-45,60,-20,72,-27,82,-55,83,-69,76},

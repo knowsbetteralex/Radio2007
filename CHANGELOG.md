@@ -1,5 +1,18 @@
 # Changelog / История версий
 
+## 0.2.0
+- Persistent station trash and restoration; separate favorite tracks and music service searches.
+- Artist/title display from stream metadata, with combined ICY title parsing.
+- Real playback FFT bars, LED, waveform and mirror overlays; device-native audio EQ presets.
+- Interactive rotating/zoomable radio globe with country, region and 35 km locality filters. Genres and geography filter one another.
+
+- Корзина станций с восстановлением; отдельное избранное треков и поиск на музыкальных сервисах.
+- Исполнитель и название из метаданных потока.
+- Настоящий спектр поверх карты: столбики, LED, осциллограмма и зеркальный вид; системные пресеты эквалайзера.
+- Вращающийся глобус с масштабированием и выбором страны, региона или области 35 км. Взаимные фильтры жанров и географии.
+
+Limitations / Ограничения: titles and locations depend on station metadata; no automatic song recognition. Globe coastline is schematic. Visualization needs Android RECORD_AUDIO permission and uses the playback session, not the microphone. EQ/visualizer support is device-dependent. / Названия и координаты зависят от метаданных станций. Границы схематические. Визуализация использует аудиосессию проигрывателя, не микрофон; поддержка зависит от устройства.
+
 ## 0.1.0 — initial preview / первая тестовая версия
 - Native Java Android application with Radio Browser catalog, search, filters, favorites and cache.
 - Media3 background playback and station metadata.

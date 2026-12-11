@@ -12,7 +12,8 @@ A native Android player for alternative rock, emo, screamo, metal, punk, hardcor
 - Purple Tears, Pink Heartbreak, Black Forest, Soft Forest, automatic genre-based theme.
 - Card and compact Winamp-inspired layouts; portrait and landscape.
 - Animated schematic world map with actual station coordinates when provided. No GPS permission.
-- Station information, bitrate, language, genres and website. Long-press a station to favorite it.
+- Station information, bitrate, language, genres and website. Long-press or open ⋮ on a station for favorites or trash. Track hearts save songs separately, with music-service searches.
+- Interactive globe with genre-aware stations and country/region/35 km locality filters; real audio visualizations and device EQ presets.
 
 ## Русский
 Нативный Android-проигрыватель альтернативного рока, эмо, скримо, металла, панка, хардкора, готики, шугейза и смежных жанров.
@@ -22,7 +23,8 @@ A native Android player for alternative rock, emo, screamo, metal, punk, hardcor
 - Четыре скина: фиолетовый эмо, розовый эмо, чёрный лес и милый лес; автоматический выбор по жанру.
 - Карточки или компактный вид в духе Winamp; портретная и альбомная ориентация.
 - Схематическая анимированная карта с реальными координатами, если их передала станция.
-- Информация о станции, сайт, битрейт, язык. Долгое нажатие на станцию добавляет её в избранное.
+- Информация о станции, сайт, битрейт, язык. Долгое нажатие или ⋮ открывает избранное и корзину станции. Сердечко у трека сохраняет композицию отдельно; доступны поиски на агрегаторах.
+- Глобус с взаимными фильтрами жанра и географии, выбором страны, региона и области 35 км; реальные визуализации и системные пресеты эквалайзера.
 
 ## Build / Сборка
 Java 17, Android SDK 35, Gradle 8.9, Android Gradle Plugin 8.7.3.

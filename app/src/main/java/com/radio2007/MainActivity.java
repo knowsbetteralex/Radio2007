@@ -24,6 +24,15 @@ public class MainActivity extends Activity {
     private final ExecutorService clicks=Executors.newSingleThreadExecutor();
     private final List<Station> all=new ArrayList<>(), shown=new ArrayList<>();
     private final Set<String> favorites=new HashSet<>();
+    private final Map<String,Station> trash=new LinkedHashMap<>();
+    private final Map<String,Track> savedTracks=new LinkedHashMap<>();
+    private Station nearby;
+    private String region="";
+    private int spectrumMode=0;
+    private Track currentTrack;
+    private TextView trackHeart;
+    private SpectrumView spectrum;
+    private boolean resumed;
     private final String[] genres={"All","Alternative","Emo","Metal","Black metal","Punk / hardcore","Indie","Goth"};
     private android.content.SharedPreferences prefs;
     private ListenableFuture<MediaController> future;
@@ -50,7 +59,9 @@ public class MainActivity extends Activity {
         skinChoice=Math.max(0,Math.min(4,prefs.getInt("skin",0)));
         compact=prefs.getBoolean("compact",false);
         favorites.addAll(prefs.getStringSet("favorites",Collections.emptySet()));
-        try{Station s=new Station(new JSONObject(prefs.getString("station","{}")));if(s.valid())selected=s;}catch(Exception ignored){}
+        spectrumMode=Math.max(0,Math.min(4,prefs.getInt("spectrum",0)));
+        loadCollections();
+        try{Station s=new Station(new JSONObject(prefs.getString("station","{}")));if(s.valid()&&!isTrashed(s))selected=s;}catch(Exception ignored){}
         catalog=new Catalog(this);
         build();
         connect();
@@ -82,7 +93,7 @@ public class MainActivity extends Activity {
         if(player==null)return;
         MediaItem m=player.getCurrentMediaItem();
         if(m==null||selected!=null&&selected.id.equals(m.mediaId))return;
-        for(Station s:all)if(s.id.equals(m.mediaId)){selected=s;persistStation();applySkin();return;}
+        for(Station s:all)if(!isTrashed(s)&&s.id.equals(m.mediaId)){selected=s;persistStation();applySkin();return;}
     }
     private void build(){
         skin=Skin.pick(skinChoice,selected);
@@ -99,6 +110,7 @@ public class MainActivity extends Activity {
         header.addView(logo,new LinearLayout.LayoutParams(0,dp(44),1));
         header.addView(button("◈ "+tr("Skin","Скин"),v->chooseSkin()));
         header.addView(button("↻",v->refresh()));
+        header.addView(button("⋮",v->libraryMenu()));
         root.addView(header);
         decor=txt(skin.mark+"   •   INTERNET RADIO   •   "+skin.mark,12,skin.accent);
         decor.setGravity(Gravity.CENTER);root.addView(decor,new LinearLayout.LayoutParams(-1,dp(22)));
@@ -114,11 +126,26 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams pp=wide?new LinearLayout.LayoutParams(0,-1,0.95f):new LinearLayout.LayoutParams(-1,-2);
         pp.setMargins(0,dp(7),wide?dp(8):0,dp(5));body.addView(playerPanel,pp);
         map=new WorldView(this);
-        playerPanel.addView(map,new LinearLayout.LayoutParams(-1,dp(compact?70:wide?80:118)));
+        FrameLayout visual=new FrameLayout(this);
+        visual.addView(map,new FrameLayout.LayoutParams(-1,-1));
+        spectrum=new SpectrumView(this,skin,spectrumMode);
+        visual.addView(spectrum,new FrameLayout.LayoutParams(-1,-1));
+        TextView visButton=button("▥",v->chooseSpectrum());
+        visButton.setContentDescription(tr("Spectrum and equalizer","Спектр и эквалайзер"));
+        FrameLayout.LayoutParams vp=new FrameLayout.LayoutParams(dp(42),dp(40),Gravity.TOP|Gravity.RIGHT);
+        visual.addView(visButton,vp);
+        playerPanel.addView(visual,new LinearLayout.LayoutParams(-1,dp(compact?70:wide?80:118)));
+        spectrum.active(resumed&&spectrumMode!=0);
         stationName=txt("",compact?18:22,skin.ink);stationName.setTypeface(Typeface.DEFAULT,Typeface.BOLD);stationName.setMaxLines(2);
         playerPanel.addView(stationName);
         stationDetails=txt("",12,skin.muted);stationDetails.setMaxLines(2);playerPanel.addView(stationDetails);
-        track=txt("",14,skin.accent);track.setMaxLines(2);playerPanel.addView(track);
+        LinearLayout song=row();
+        track=txt("",14,skin.accent);track.setMaxLines(3);
+        song.addView(track,new LinearLayout.LayoutParams(0,-2,1));
+        trackHeart=button("♡",v->saveCurrentTrack());
+        trackHeart.setContentDescription(tr("Favorite track","Трек в избранное"));
+        song.addView(trackHeart);playerPanel.addView(song);
+        track.setOnClickListener(v->{if(currentTrack!=null)trackActions(currentTrack);});
         status=txt("",11,skin.muted);playerPanel.addView(status);
         LinearLayout controls=row();
         controls.addView(button("‹‹",v->step(-1)));
@@ -141,14 +168,16 @@ public class MainActivity extends Activity {
         });
         LinearLayout filters=row();
         filters.addView(button(genre==0?tr("All genres","Все жанры"):genres[genre],v->chooseGenre()),new LinearLayout.LayoutParams(0,dp(40),1));
-        filters.addView(button(country.isEmpty()?tr("World","Мир"):country,v->chooseCountry()),new LinearLayout.LayoutParams(0,dp(40),1));
+        String geoLabel=nearby!=null?tr("Nearby","Рядом"):!region.isEmpty()?region:country.isEmpty()?tr("Globe","Глобус"):country;
+        TextView geo=button("◉ "+geoLabel,v->chooseCountry());geo.setSingleLine(true);geo.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        filters.addView(geo,new LinearLayout.LayoutParams(0,dp(40),1));
         filters.addView(button(onlyFavorites?"♥":"♡",v->{onlyFavorites=!onlyFavorites;rebuild();}));
         browser.addView(filters);
         count=txt("",11,skin.muted);count.setMaxLines(2);browser.addView(count);
         list=new ListView(this);list.setDivider(new android.graphics.drawable.ColorDrawable(skin.edge));list.setDividerHeight(dp(1));
         list.setCacheColorHint(Color.TRANSPARENT);adapter=new StationAdapter();list.setAdapter(adapter);
         list.setOnItemClickListener((parent,view,position,id)->{if(position<shown.size())start(shown.get(position));});
-        list.setOnItemLongClickListener((parent,view,position,id)->{if(position<shown.size()){toggleFavorite(shown.get(position));updatePlayer();}return true;});
+        list.setOnItemLongClickListener((parent,view,position,id)->{if(position<shown.size())stationMenu(shown.get(position));return true;});
         browser.addView(list,new LinearLayout.LayoutParams(-1,0,1));
         filter();updatePlayer();
     }
@@ -189,21 +218,76 @@ public class MainActivity extends Activity {
         shown.clear();
         String q=query.trim().toLowerCase(Locale.ROOT);
         for(Station s:all){
+            if(isTrashed(s))continue;
             if(onlyFavorites&&!favorites.contains(s.id))continue;
-            if(genre!=0&&!genres[genre].equals(s.genre())&&!(genre==3&&s.genre().equals("Black metal")))continue;
-            if(!country.isEmpty()&&!country.equals(s.country))continue;
+            if(!matchesGenre(s,genre)||!matchesGeo(s))continue;
             if(!q.isEmpty()&&!(s.name+" "+s.tags+" "+s.location()).toLowerCase(Locale.ROOT).contains(q))continue;
             shown.add(s);
         }
         if(adapter!=null)adapter.notifyDataSetChanged();updateCount();
     }
     private void updateCount(){if(count!=null)count.setText(shown.size()+" / "+all.size()+"  •  "+catalogStatus);}
-    private void chooseGenre(){String[] names=genres.clone();names[0]=tr("All genres","Все жанры");
-        new AlertDialog.Builder(this).setTitle(tr("Genres","Жанры")).setSingleChoiceItems(names,genre,(d,n)->{genre=n;d.dismiss();rebuild();}).setNegativeButton(android.R.string.cancel,null).show();}
+    private boolean matchesGenre(Station s,int g){return g==0||genres[g].equals(s.genre())||(g==3&&s.genre().equals("Black metal"));}
+    private boolean matchesGeo(Station s){
+        if(!country.isEmpty()&&!country.equals(s.country))return false;
+        if(!region.isEmpty()&&!region.equals(s.state))return false;
+        return nearby==null||(s.hasGeo()&&GeoGlobe.distance(nearby,s)<=35);
+    }
+    private boolean baseVisible(Station s){return !isTrashed(s)&&(!onlyFavorites||favorites.contains(s.id));}
+    private void chooseGenre(){
+        ArrayList<String> labels=new ArrayList<>();ArrayList<Integer> ids=new ArrayList<>();
+        for(int i=0;i<genres.length;i++){
+            int n=0;for(Station s:all)if(baseVisible(s)&&matchesGeo(s)&&matchesGenre(s,i))n++;
+            if(i==0||n>0||i==genre){labels.add((i==0?tr("All genres","Все жанры"):genres[i])+"  ("+n+")");ids.add(i);}
+        }
+        new AlertDialog.Builder(this).setTitle(tr("Genres in selected area","Жанры в выбранной области")).setSingleChoiceItems(labels.toArray(new String[0]),ids.indexOf(genre),(d,n)->{genre=ids.get(n);d.dismiss();rebuild();}).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private List<Station> geographicCandidates(){
+        ArrayList<Station> items=new ArrayList<>();
+        for(Station s:all)if(baseVisible(s)&&matchesGenre(s,genre))items.add(s);return items;
+    }
+    private void setGeo(String c,String r,Station local){
+        country=c;region=r;nearby=local;rebuild();
+    }
     private void chooseCountry(){
-        TreeSet<String> countries=new TreeSet<>();for(Station s:all)if(!s.country.isEmpty())countries.add(s.country);
-        ArrayList<String> names=new ArrayList<>();names.add(tr("All countries","Все страны"));names.addAll(countries);
-        new AlertDialog.Builder(this).setTitle(tr("Country","Страна")).setItems(names.toArray(new String[0]),(d,n)->{country=n==0?"":names.get(n);rebuild();}).show();
+        List<Station> items=geographicCandidates();
+        LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setBackgroundColor(skin.bg);
+        TextView hint=txt(tr("Drag to rotate · pinch to zoom · tap a station","Вращай · масштабируй двумя пальцами · нажми точку"),12,skin.muted);hint.setPadding(dp(12),dp(8),dp(12),dp(4));content.addView(hint);
+        final AlertDialog[] holder=new AlertDialog[1];
+        GeoGlobe globe=new GeoGlobe(this,skin,items,nearby!=null?nearby:selected,s->{holder[0].dismiss();choosePoint(s,items);});
+        int h=Math.min(dp(360),getResources().getDisplayMetrics().heightPixels/2);
+        content.addView(globe,new LinearLayout.LayoutParams(-1,Math.max(dp(120),h)));
+        int geoCount=0;for(Station s:items)if(s.hasGeo())geoCount++;
+        TextView count=txt(geoCount+" / "+items.size()+" "+tr("with coordinates","с координатами"),12,skin.muted);count.setPadding(dp(12),dp(4),dp(12),dp(4));content.addView(count);
+        holder[0]=new AlertDialog.Builder(this).setTitle(tr("Radio globe","Радиоглобус")).setView(content)
+            .setNeutralButton(tr("Countries / regions","Страны / регионы"),(d,n)->countryList(items))
+            .setPositiveButton(tr("Entire world","Весь мир"),(d,n)->setGeo("","",null)).setNegativeButton(android.R.string.cancel,null).create();
+        holder[0].show();
+    }
+    private void countryList(List<Station> items){
+        TreeMap<String,Integer> counts=new TreeMap<>();
+        for(Station s:items)if(!s.country.isEmpty())counts.put(s.country,counts.getOrDefault(s.country,0)+1);
+        ArrayList<String> names=new ArrayList<>(counts.keySet());ArrayList<String> labels=new ArrayList<>();
+        for(String c:names)labels.add(c+" ("+counts.get(c)+")");
+        new AlertDialog.Builder(this).setTitle(tr("Country","Страна")).setItems(labels.toArray(new String[0]),(d,n)->regionList(names.get(n),items)).setNeutralButton(tr("Entire world","Весь мир"),(d,n)->setGeo("","",null)).show();
+    }
+    private void regionList(String c,List<Station> items){
+        TreeMap<String,Integer> regions=new TreeMap<>();int total=0;
+        for(Station s:items)if(c.equals(s.country)){total++;if(!s.state.isEmpty())regions.put(s.state,regions.getOrDefault(s.state,0)+1);}
+        ArrayList<String> names=new ArrayList<>(regions.keySet());ArrayList<String> labels=new ArrayList<>();labels.add(tr("Entire country","Вся страна")+" ("+total+")");
+        for(String r:names)labels.add(r+" ("+regions.get(r)+")");
+        new AlertDialog.Builder(this).setTitle(c).setItems(labels.toArray(new String[0]),(d,n)->setGeo(c,n==0?"":names.get(n-1),null)).show();
+    }
+    private void choosePoint(Station s,List<Station> items){
+        ArrayList<String> labels=new ArrayList<>();ArrayList<Runnable> actions=new ArrayList<>();
+        int count=0;for(Station x:items)if(x.hasGeo()&&(s.country.isEmpty()||s.country.equals(x.country))&&GeoGlobe.distance(s,x)<=35)count++;
+        labels.add(tr("Stations near this point (35 km)","Станции рядом с точкой (35 км)")+" · "+count);
+        actions.add(()->setGeo(s.country,"",s));
+        if(!s.country.isEmpty()){
+            labels.add(tr("Entire country: ","Вся страна: ")+s.country);actions.add(()->setGeo(s.country,"",null));
+            if(!s.state.isEmpty()){labels.add(tr("Region / locality: ","Регион / населённый пункт: ")+s.state);actions.add(()->setGeo(s.country,s.state,null));}
+        }
+        new AlertDialog.Builder(this).setTitle(s.location().isEmpty()?s.name:s.location()).setItems(labels.toArray(new String[0]),(d,n)->actions.get(n).run()).setNegativeButton(android.R.string.cancel,null).show();
     }
     private void chooseSkin(){
         String[] names=Skin.NAMES.clone();String[] options=Arrays.copyOf(names,names.length+1);options[names.length]=compact?tr("Layout: switch to cards","Вид: карточки"):tr("Layout: switch to Winamp","Вид: компактный Winamp");
@@ -214,9 +298,10 @@ public class MainActivity extends Activity {
     }
     private void start(Station s){
         if(player==null){Toast.makeText(this,tr("Connecting player…","Подключение проигрывателя…"),Toast.LENGTH_SHORT).show();return;}
-        selected=s;persistStation();applySkin();
+        if(isTrashed(s))return;
+        selected=s;currentTrack=null;persistStation();applySkin();
         MediaItem.Builder b=new MediaItem.Builder().setMediaId(s.id).setUri(s.url)
-            .setMediaMetadata(new MediaMetadata.Builder().setTitle(s.name).setArtist(s.location()).build());
+            .setMediaMetadata(new MediaMetadata.Builder().setTitle(s.name).build());
         if(s.hls)b.setMimeType(MimeTypes.APPLICATION_M3U8);
         player.setMediaItem(b.build());player.prepare();player.play();updatePlayer();
         clicks.execute(()->Catalog.click(s));
@@ -225,7 +310,7 @@ public class MainActivity extends Activity {
     private void toggle(){
         if(player==null)return;
         if(player.getCurrentMediaItem()==null||player.getPlayerError()!=null||player.getPlaybackState()==Player.STATE_ENDED){
-            if(selected!=null)start(selected);else if(!shown.isEmpty())start(shown.get(0));return;
+            if(selected!=null&&!isTrashed(selected))start(selected);else if(!shown.isEmpty())start(shown.get(0));return;
         }
         if(player.getPlayWhenReady())player.pause();else {if(player.getPlaybackState()==Player.STATE_IDLE)player.prepare();player.play();}
         updatePlayer();
@@ -248,13 +333,12 @@ public class MainActivity extends Activity {
         fav.setText(selected!=null&&favorites.contains(selected.id)?"♥":"♡");
         boolean active=player!=null&&player.getPlayWhenReady()&&player.getPlayerError()==null&&player.getPlaybackState()!=Player.STATE_ENDED;
         play.setText(active?"Ⅱ":"▶");
-        String title="";
-        if(player!=null&&player.getCurrentMediaItem()!=null){
-            MediaMetadata metadata=player.getMediaMetadata();
-            if(metadata.title!=null)title=metadata.title.toString();
-            if(selected!=null&&title.equals(selected.name))title="";
-        }
-        track.setText(title.isEmpty()?tr("♪  On air / track info","♪  В эфире / информация о треке"): "♪  "+title);
+        currentTrack=null;
+        if(player!=null&&selected!=null&&player.getCurrentMediaItem()!=null&&selected.id.equals(player.getCurrentMediaItem().mediaId)&&player.getPlayerError()==null)
+            currentTrack=Track.from(player.getMediaMetadata(),selected);
+        track.setText(currentTrack==null?tr("♪  Track not supplied","♪  Станция не передаёт трек"):"♪  "+currentTrack.display());
+        trackHeart.setText(currentTrack!=null&&savedTracks.containsKey(currentTrack.key())?"♥":"♡");
+        trackHeart.setEnabled(currentTrack!=null);trackHeart.setAlpha(currentTrack==null?.35f:1f);
         if(player==null)status.setText(tr("Connecting…","Подключение…"));
         else if(player.getPlayerError()!=null)status.setText(tr("Stream unavailable · tap ▶ to retry","Поток недоступен · ▶ повторить"));
         else if(active&&player.getPlaybackState()==Player.STATE_BUFFERING)status.setText(tr("BUFFERING…","БУФЕРИЗАЦИЯ…"));
@@ -262,11 +346,101 @@ public class MainActivity extends Activity {
         else status.setText(tr("Stopped","Остановлено"));
         if(adapter!=null)adapter.notifyDataSetChanged();
     }
+    private void loadCollections(){
+        try{
+            org.json.JSONArray a=new org.json.JSONArray(prefs.getString("trash","[]"));
+            for(int i=0;i<a.length();i++){Station s=new Station(a.getJSONObject(i));if(s.valid())trash.put(s.id,s);}
+        }catch(Exception ignored){}
+        try{
+            org.json.JSONArray a=new org.json.JSONArray(prefs.getString("tracks","[]"));
+            for(int i=0;i<a.length();i++){Track t=Track.read(a.getJSONObject(i));if(!t.title.isEmpty())savedTracks.put(t.key(),t);}
+        }catch(Exception ignored){}
+    }
+    private boolean isTrashed(Station s){
+        if(trash.containsKey(s.id))return true;
+        for(Station removed:trash.values())if(removed.url.equals(s.url))return true;
+        return false;
+    }
+    private void persistTrash(){org.json.JSONArray a=new org.json.JSONArray();for(Station s:trash.values())a.put(s.data);prefs.edit().putString("trash",a.toString()).apply();}
+    private void persistTracks(){org.json.JSONArray a=new org.json.JSONArray();for(Track t:savedTracks.values())a.put(t.json());prefs.edit().putString("tracks",a.toString()).apply();}
+    private void libraryMenu(){
+        String[] items={tr("Favorite tracks","Избранные треки")+" ("+savedTracks.size()+")",tr("Trash","Корзина")+" ("+trash.size()+")",tr("Spectrum / sound EQ","Визуализация / эквалайзер")};
+        new AlertDialog.Builder(this).setTitle("Radio2007 ♡").setItems(items,(d,n)->{if(n==0)trackLibrary();else if(n==1)trashLibrary();else chooseSpectrum();}).show();
+    }
+    private void stationMenu(Station s){
+        String[] items={favorites.contains(s.id)?tr("Remove from favorites","Убрать из избранного"):tr("Add to favorites","В избранное"),tr("Move to trash","В корзину")};
+        new AlertDialog.Builder(this).setTitle(s.name).setItems(items,(d,n)->{if(n==0){toggleFavorite(s);updatePlayer();}else removeStation(s);}).show();
+    }
+    private void removeStation(Station s){
+        trash.put(s.id,s);persistTrash();
+        if(selected!=null&&isTrashed(selected)){
+            selected=null;currentTrack=null;prefs.edit().remove("station").apply();
+            if(player!=null){player.stop();player.clearMediaItems();}
+            applySkin();
+        }
+        filter();updatePlayer();
+        Toast.makeText(this,tr("Moved to trash · restore from ⋮","В корзине · восстановление через ⋮"),Toast.LENGTH_SHORT).show();
+    }
+    private void trashLibrary(){
+        ArrayList<Station> items=new ArrayList<>(trash.values());
+        if(items.isEmpty()){new AlertDialog.Builder(this).setTitle(tr("Trash","Корзина")).setMessage(tr("Empty","Пусто")).setPositiveButton(android.R.string.ok,null).show();return;}
+        String[] labels=new String[items.size()];for(int i=0;i<items.size();i++)labels[i]=items.get(i).name+" · "+items.get(i).location();
+        new AlertDialog.Builder(this).setTitle(tr("Trash · tap to restore","Корзина · нажми для восстановления")).setItems(labels,(d,n)->{trash.remove(items.get(n).id);persistTrash();filter();trashLibrary();})
+            .setNeutralButton(tr("Restore all","Восстановить все"),(d,n)->{trash.clear();persistTrash();filter();})
+            .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void saveCurrentTrack(){
+        if(currentTrack==null)return;
+        if(savedTracks.containsKey(currentTrack.key()))savedTracks.remove(currentTrack.key());else savedTracks.put(currentTrack.key(),currentTrack);
+        persistTracks();updatePlayer();
+    }
+    private void trackLibrary(){
+        ArrayList<Track> items=new ArrayList<>(savedTracks.values());Collections.reverse(items);
+        if(items.isEmpty()){new AlertDialog.Builder(this).setTitle(tr("Favorite tracks","Избранные треки")).setMessage(tr("Tap ♡ next to a playing track to save it","Нажми ♡ рядом с названием трека")).setPositiveButton(android.R.string.ok,null).show();return;}
+        String[] labels=new String[items.size()];for(int i=0;i<items.size();i++)labels[i]=items.get(i).display()+"\n"+items.get(i).station;
+        new AlertDialog.Builder(this).setTitle(tr("Favorite tracks","Избранные треки")).setItems(labels,(d,n)->trackActions(items.get(n))).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void trackActions(Track t){
+        String[] labels={"Spotify","YouTube Music","Apple Music","Deezer","Яндекс Музыка",tr("Copy artist and title","Копировать исполнителя и трек"),savedTracks.containsKey(t.key())?tr("Remove favorite","Убрать из избранного"):tr("Save favorite","В избранное")};
+        new AlertDialog.Builder(this).setTitle(t.display()).setItems(labels,(d,n)->{
+            String q=Uri.encode(t.query());
+            String[] urls={"https://open.spotify.com/search/","https://music.youtube.com/search?q=","https://music.apple.com/search?term=","https://www.deezer.com/search/","https://music.yandex.ru/search?text="};
+            if(n<5){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(urls[n]+q)));}catch(Exception ignored){Toast.makeText(this,tr("No browser available","Нет браузера"),Toast.LENGTH_SHORT).show();}}
+            else if(n==5){android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(cb!=null)cb.setPrimaryClip(ClipData.newPlainText("Track",t.display()));}
+            else {if(savedTracks.containsKey(t.key()))savedTracks.remove(t.key());else savedTracks.put(t.key(),t);persistTracks();updatePlayer();}
+        }).show();
+    }
+    private void chooseSpectrum(){
+        String[] labels=ru?new String[]{"Выключено","Столбики","LED-полоски","Осциллограмма","Зеркальный спектр","Настройки звука"}:new String[]{"Off","Bars","LED","Waveform","Mirror","Sound EQ presets"};
+        new AlertDialog.Builder(this).setTitle(tr("Visualization","Визуализация")).setSingleChoiceItems(labels,spectrumMode,(d,n)->{
+            d.dismiss();if(n==5){chooseAudioEq();return;}
+            if(n!=0&&checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                final int requested=n;
+                new AlertDialog.Builder(this).setTitle(tr("Audio visualization permission","Разрешение для визуализации")).setMessage(tr("Android requires audio recording permission for its playback spectrum API. Radio2007 uses the player audio session, not the microphone.","Android требует разрешение на запись звука для API спектра. Radio2007 анализирует аудиосессию проигрывателя, а не микрофон.")).setPositiveButton(android.R.string.ok,(x,y)->{spectrumMode=requested;requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},71);}).setNegativeButton(android.R.string.cancel,null).show();
+                return;
+            }
+            spectrumMode=n;prefs.edit().putInt("spectrum",n).apply();rebuild();
+        }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==71){if(results.length==0||results[0]!=android.content.pm.PackageManager.PERMISSION_GRANTED)spectrumMode=0;prefs.edit().putInt("spectrum",spectrumMode).apply();rebuild();}
+    }
+    private void chooseAudioEq(){
+        String[] presets=RadioService.presets();
+        if(presets.length==0){new AlertDialog.Builder(this).setTitle(tr("Sound EQ","Эквалайзер звука")).setMessage(tr("Start a station first. EQ availability depends on the device.","Сначала включи станцию. Доступность эквалайзера зависит от устройства.")).setPositiveButton(android.R.string.ok,null).show();return;}
+        String[] labels=new String[presets.length+1];labels[0]=tr("Off","Выключено");System.arraycopy(presets,0,labels,1,presets.length);
+        int current=Math.max(0,Math.min(labels.length-1,prefs.getInt("audio_eq",-1)+1));
+        new AlertDialog.Builder(this).setTitle(tr("Sound EQ presets","Пресеты эквалайзера")).setSingleChoiceItems(labels,current,(d,n)->{prefs.edit().putInt("audio_eq",n-1).apply();RadioService.setPreset(n-1);d.dismiss();}).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    @Override protected void onResume(){super.onResume();resumed=true;if(spectrum!=null)spectrum.active(spectrumMode!=0);}
+    @Override protected void onPause(){resumed=false;if(spectrum!=null)spectrum.active(false);super.onPause();}
     private void details(){
         if(selected==null)return;Station s=selected;
         AlertDialog.Builder d=new AlertDialog.Builder(this).setTitle(s.name)
             .setMessage(s.details()+"\n\n"+tr("Genres: ","Жанры: ")+s.tags+"\n"+tr("Language: ","Язык: ")+s.language+"\n"+tr("Coordinates: ","Координаты: ")+(s.hasGeo()?s.lat+", "+s.lon:tr("not provided","не указаны"))+"\n\n"+s.homepage)
-            .setPositiveButton(android.R.string.ok,null);
+            .setPositiveButton(android.R.string.ok,null)
+            .setNegativeButton(tr("Trash","В корзину"),(x,y)->removeStation(s));
         if(s.homepage.startsWith("https://")||s.homepage.startsWith("http://"))d.setNeutralButton(tr("Website","Сайт"),(x,y)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(s.homepage)));}catch(Exception ignored){}});
         d.show();
     }
@@ -282,7 +456,10 @@ public class MainActivity extends Activity {
             LinearLayout data=new LinearLayout(MainActivity.this);data.setOrientation(LinearLayout.VERTICAL);
             TextView name=txt(s.name,compact?13:16,skin.ink);name.setMaxLines(2);name.setTypeface(Typeface.DEFAULT,Typeface.BOLD);data.addView(name);
             TextView detail=txt(s.details(),11,skin.muted);detail.setMaxLines(1);data.addView(detail);
-            row.addView(data,new LinearLayout.LayoutParams(0,-2,1));return row;
+            row.addView(data,new LinearLayout.LayoutParams(0,-2,1));
+            TextView more=button("⋮",v->stationMenu(s));more.setContentDescription(tr("Station options","Действия со станцией"));more.setFocusable(false);row.addView(more);
+            row.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            return row;
         }
     }
     @Override protected void onDestroy(){
