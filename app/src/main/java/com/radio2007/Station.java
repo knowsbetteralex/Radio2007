@@ -34,6 +34,5 @@ final class Station {
         if(s.contains("goth")||s.contains("darkwave")) return "Goth";
         return "Alternative";
     }
-    String details() { return String.join(" · ", java.util.Arrays.asList(
-        location().isEmpty()?"—":location(),genre(),codec+(bitrate>0?" "+bitrate+" kbps":""))); }
+    String details() { return (location().isEmpty()?"—":location())+" · "+genre()+" · "+codec+(bitrate>0?" "+bitrate+" kbps":""); }
 }

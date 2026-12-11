@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class Catalog {
-    static final String[] HOSTS={"https://de1.api.radio-browser.info","https://nl1.api.radio-browser.info","https://at1.api.radio-browser.info"};
+    static final String[] HOSTS={"https://de1.api.radio-browser.info","https://nl1.api.radio-browser.info","https://de2.api.radio-browser.info"};
     // Broad searches also find variants such as melodic death metal, pop punk, etc.
     static final String[] TAGS={"emo","screamo","metal","alternative","punk","hardcore","indie rock","shoegaze","goth","darkwave","grunge","post rock","post-rock","dream pop","nu metal","post-hardcore","post hardcore","math rock","metalcore","deathcore","industrial rock","industrial metal"};
     private final File cache;
@@ -51,7 +51,7 @@ final class Catalog {
         for(String tag:TAGS)queue.submit(()->{
             List<Station> result=new ArrayList<>();
             for(int offset=0;;offset+=500) {
-                JSONArray a=request("/json/stations/bytag/"+URLEncoder.encode(tag,"UTF-8").replace("+","%20")+"?hidebroken=true&order=stationuuid&limit=500&offset="+offset);
+                JSONArray a=request("/json/stations/bytag/"+URLEncoder.encode(tag,"UTF-8").replace("+","%20")+"?hidebroken=true&order=url&limit=500&offset="+offset);
                 result.addAll(parse(a));
                 if(a.length()<500)break;
             }
@@ -82,5 +82,13 @@ final class Catalog {
         try{out=f.startWrite();out.write(array.toString().getBytes(StandardCharsets.UTF_8));f.finishWrite(out);}
         catch(IOException e){if(out!=null)f.failWrite(out);throw e;}
     }
-    static void click(Station s){try{request("/json/url/"+s.id);}catch(Exception ignored){}}
+    static void click(Station s){
+        HttpURLConnection c=null;
+        try{
+            c=(HttpURLConnection)new URL(HOSTS[0]+"/json/url/"+s.id).openConnection();
+            c.setConnectTimeout(5000);c.setReadTimeout(5000);
+            c.setRequestProperty("User-Agent","Radio2007/0.1.0");
+            try(InputStream in=c.getInputStream()){read(in);}
+        }catch(Exception ignored){}finally{if(c!=null)c.disconnect();}
+    }
 }
