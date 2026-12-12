@@ -12,6 +12,8 @@ public class RadioService extends MediaSessionService {
     private MediaSession session;
     private static RadioService instance;
     private ExoPlayer radioPlayer;
+    private final RecognitionCapture recognitionCapture=new RecognitionCapture();
+    static RecognitionCapture capture(){return instance==null?null:instance.recognitionCapture;}
     private android.media.audiofx.Equalizer equalizer;
     private int eqSession=-1, preset=-1;
     static int audioSession(){return instance==null||instance.radioPlayer==null?0:instance.radioPlayer.getAudioSessionId();}
@@ -38,8 +40,19 @@ public class RadioService extends MediaSessionService {
         super.onCreate();
         instance=this;
         preset=getSharedPreferences("radio",MODE_PRIVATE).getInt("audio_eq",-1);
-        ExoPlayer player = new ExoPlayer.Builder(this).build();
+        androidx.media3.exoplayer.DefaultRenderersFactory factory=new androidx.media3.exoplayer.DefaultRenderersFactory(this){
+            @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context context,boolean enableFloatOutput,boolean enableAudioTrackPlaybackParams){
+                return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{
+                        new androidx.media3.exoplayer.audio.TeeAudioProcessor(recognitionCapture)
+                    }).build();
+            }
+        };
+        ExoPlayer player = new ExoPlayer.Builder(this,factory).build();
         radioPlayer=player;
+        player.addListener(new androidx.media3.common.Player.Listener(){
+            @Override public void onMediaItemTransition(androidx.media3.common.MediaItem item,int reason){recognitionCapture.cancel();}
+        });
         player.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener(){
             @Override public void onAudioSessionIdChanged(EventTime eventTime,int audioSessionId){closeEq();applyEq();}
         });
@@ -54,6 +67,7 @@ public class RadioService extends MediaSessionService {
     }
     @Override public MediaSession onGetSession(MediaSession.ControllerInfo info) { return session; }
     @Override public void onDestroy() {
+        recognitionCapture.cancel();
         closeEq();
         instance=null;
         if (session != null) {

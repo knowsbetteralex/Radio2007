@@ -1,5 +1,16 @@
 # Changelog / История версий
 
+## 0.3.0
+- Recognize a playing song with ♫? using a 10-second decoded PCM clip and AudD.
+- No microphone recording; no audio files saved to disk. HTTPS request only on explicit tap.
+- User-provided API token stored in private non-backup app storage.
+- Show result, save to track favorites, or search music services. Recognition is not continuous; last result is marked as such.
+- Распознавание песни кнопкой ♫? по 10 секундам декодированного аудиопотока через AudD.
+- Без микрофона и сохранения звуковых файлов; HTTPS-запрос только по нажатию.
+- Личный API-токен в закрытом хранилище вне бэкапа.
+- Результат можно сохранить или найти на агрегаторах. Последний результат отмечен отдельно, автоматического мониторинга нет.
+- AudD account/token and available recognition quota are required. / Нужны аккаунт, токен и доступные запросы AudD.
+
 ## 0.2.0
 - Persistent station trash and restoration; separate favorite tracks and music service searches.
 - Artist/title display from stream metadata, with combined ICY title parsing.

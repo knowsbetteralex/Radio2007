@@ -29,7 +29,14 @@ public class MainActivity extends Activity {
     private Station nearby;
     private String region="";
     private int spectrumMode=0;
-    private Track currentTrack;
+    private Track currentTrack, recognizedTrack;
+    private String recognizedStation="";
+    private TextView recognizeButton;
+    private boolean recognizing=false;
+    private long recognitionGeneration;
+    private java.util.concurrent.CompletableFuture<byte[]> captureRequest;
+    private RecognitionCapture captureSource;
+    private final ExecutorService recognitionIo=Executors.newSingleThreadExecutor();
     private TextView trackHeart;
     private SpectrumView spectrum;
     private boolean resumed;
@@ -144,7 +151,10 @@ public class MainActivity extends Activity {
         song.addView(track,new LinearLayout.LayoutParams(0,-2,1));
         trackHeart=button("♡",v->saveCurrentTrack());
         trackHeart.setContentDescription(tr("Favorite track","Трек в избранное"));
-        song.addView(trackHeart);playerPanel.addView(song);
+        song.addView(trackHeart);
+        recognizeButton=button("♫?",v->recognizeSong());
+        recognizeButton.setContentDescription(tr("Recognize playing song","Распознать играющий трек"));
+        song.addView(recognizeButton);playerPanel.addView(song);
         track.setOnClickListener(v->{if(currentTrack!=null)trackActions(currentTrack);});
         status=txt("",11,skin.muted);playerPanel.addView(status);
         LinearLayout controls=row();
@@ -299,6 +309,7 @@ public class MainActivity extends Activity {
     private void start(Station s){
         if(player==null){Toast.makeText(this,tr("Connecting player…","Подключение проигрывателя…"),Toast.LENGTH_SHORT).show();return;}
         if(isTrashed(s))return;
+        cancelRecognition();recognizedTrack=null;recognizedStation="";
         selected=s;currentTrack=null;persistStation();applySkin();
         MediaItem.Builder b=new MediaItem.Builder().setMediaId(s.id).setUri(s.url)
             .setMediaMetadata(new MediaMetadata.Builder().setTitle(s.name).build());
@@ -336,7 +347,16 @@ public class MainActivity extends Activity {
         currentTrack=null;
         if(player!=null&&selected!=null&&player.getCurrentMediaItem()!=null&&selected.id.equals(player.getCurrentMediaItem().mediaId)&&player.getPlayerError()==null)
             currentTrack=Track.from(player.getMediaMetadata(),selected);
-        track.setText(currentTrack==null?tr("♪  Track not supplied","♪  Станция не передаёт трек"):"♪  "+currentTrack.display());
+        boolean recognized=false;
+        if(currentTrack==null&&selected!=null&&selected.id.equals(recognizedStation)&&recognizedTrack!=null){
+            currentTrack=recognizedTrack;recognized=true;
+        }
+        track.setText(currentTrack==null?tr("♪  Track not supplied","♪  Станция не передаёт трек"):(recognized?tr("Last recognized: ","Распознано ранее: "):"♪  ")+currentTrack.display());
+        if(recognizeButton!=null){
+            recognizeButton.setText(recognizing?"…":"♫?");
+            boolean enabled=!recognizing&&player!=null&&player.isPlaying()&&selected!=null;
+            recognizeButton.setEnabled(enabled);recognizeButton.setAlpha(enabled?1f:.45f);
+        }
         trackHeart.setText(currentTrack!=null&&savedTracks.containsKey(currentTrack.key())?"♥":"♡");
         trackHeart.setEnabled(currentTrack!=null);trackHeart.setAlpha(currentTrack==null?.35f:1f);
         if(player==null)status.setText(tr("Connecting…","Подключение…"));
@@ -364,8 +384,8 @@ public class MainActivity extends Activity {
     private void persistTrash(){org.json.JSONArray a=new org.json.JSONArray();for(Station s:trash.values())a.put(s.data);prefs.edit().putString("trash",a.toString()).apply();}
     private void persistTracks(){org.json.JSONArray a=new org.json.JSONArray();for(Track t:savedTracks.values())a.put(t.json());prefs.edit().putString("tracks",a.toString()).apply();}
     private void libraryMenu(){
-        String[] items={tr("Favorite tracks","Избранные треки")+" ("+savedTracks.size()+")",tr("Trash","Корзина")+" ("+trash.size()+")",tr("Spectrum / sound EQ","Визуализация / эквалайзер")};
-        new AlertDialog.Builder(this).setTitle("Radio2007 ♡").setItems(items,(d,n)->{if(n==0)trackLibrary();else if(n==1)trashLibrary();else chooseSpectrum();}).show();
+        String[] items={tr("Favorite tracks","Избранные треки")+" ("+savedTracks.size()+")",tr("Trash","Корзина")+" ("+trash.size()+")",tr("Spectrum / sound EQ","Визуализация / эквалайзер"),tr("Song recognition settings","Настройки распознавания")};
+        new AlertDialog.Builder(this).setTitle("Radio2007 ♡").setItems(items,(d,n)->{if(n==0)trackLibrary();else if(n==1)trashLibrary();else if(n==2)chooseSpectrum();else recognitionSettings(false);}).show();
     }
     private void stationMenu(Station s){
         String[] items={favorites.contains(s.id)?tr("Remove from favorites","Убрать из избранного"):tr("Add to favorites","В избранное"),tr("Move to trash","В корзину")};
@@ -374,6 +394,7 @@ public class MainActivity extends Activity {
     private void removeStation(Station s){
         trash.put(s.id,s);persistTrash();
         if(selected!=null&&isTrashed(selected)){
+            cancelRecognition();recognizedTrack=null;recognizedStation="";
             selected=null;currentTrack=null;prefs.edit().remove("station").apply();
             if(player!=null){player.stop();player.clearMediaItems();}
             applySkin();
@@ -388,6 +409,66 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(tr("Trash · tap to restore","Корзина · нажми для восстановления")).setItems(labels,(d,n)->{trash.remove(items.get(n).id);persistTrash();filter();trashLibrary();})
             .setNeutralButton(tr("Restore all","Восстановить все"),(d,n)->{trash.clear();persistTrash();filter();})
             .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void recognitionSettings(boolean startAfter){
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(4));
+        TextView info=new TextView(this);
+        info.setText(tr("AudD recognizes a 10-second audio clip sent over HTTPS only when you tap ♫?. No microphone is used. Your own API key is required; requests may be billed by AudD. The key stays on this device.","AudD распознаёт 10-секундный фрагмент, отправленный по HTTPS только при нажатии ♫?. Микрофон не используется. Нужен личный API-токен; сервис может тарифицировать запросы. Ключ хранится только на этом устройстве."));
+        form.addView(info);
+        EditText token=new EditText(this);token.setSingleLine(true);token.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        token.setHint("AudD API token");token.setText(RecognitionClient.token(this));form.addView(token);
+        TextView link=new TextView(this);link.setText("dashboard.audd.io");link.setPadding(0,dp(12),0,dp(12));
+        link.setTextColor(skin.accent);link.setOnClickListener(v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://dashboard.audd.io/")));}catch(Exception ignored){}});form.addView(link);
+        new AlertDialog.Builder(this).setTitle(tr("Song recognition","Распознавание трека")).setView(form)
+            .setPositiveButton(tr("Save","Сохранить"),(d,n)->{
+                try{
+                    RecognitionClient.setToken(this,token.getText().toString());
+                    if(startAfter&&!RecognitionClient.token(this).isEmpty())recognizeSong();
+                }catch(Exception e){Toast.makeText(this,tr("Could not save token","Не удалось сохранить токен"),Toast.LENGTH_LONG).show();}
+            }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void cancelRecognition(){
+        recognitionGeneration++;recognizing=false;
+        if(captureSource!=null&&captureRequest!=null)captureSource.cancel(captureRequest);
+        captureSource=null;captureRequest=null;
+    }
+    private void recognizeSong(){
+        if(recognizing||player==null||!player.isPlaying()||selected==null)return;
+        String token=RecognitionClient.token(this);
+        if(token.isEmpty()){recognitionSettings(true);return;}
+        RecognitionCapture source=RadioService.capture();
+        if(source==null){Toast.makeText(this,tr("Player not ready","Проигрыватель не готов"),Toast.LENGTH_SHORT).show();return;}
+        final Station station=selected;
+        final long generation=++recognitionGeneration;
+        final java.util.concurrent.CompletableFuture<byte[]> clip=source.begin();
+        captureSource=source;captureRequest=clip;recognizing=true;updatePlayer();
+        Toast.makeText(this,tr("Listening to the radio stream…","Анализируем звук радиостанции…"),Toast.LENGTH_SHORT).show();
+        recognitionIo.execute(()->{
+            Track found=null;String error=null;
+            try{
+                byte[] audio=clip.get(25,java.util.concurrent.TimeUnit.SECONDS);
+                if(clip.isCancelled())return;
+                found=RecognitionClient.recognize(token,audio,station.name);
+            }catch(java.util.concurrent.CancellationException e){error=tr("Recognition canceled","Распознавание отменено");}
+            catch(java.util.concurrent.TimeoutException e){error=tr("Not enough playing audio. Try again.","Недостаточно звука. Попробуй ещё раз.");}
+            catch(RecognitionClient.ApiError e){error=tr("AudD rejected the request. Check the key and available requests (code ","AudD отклонил запрос. Проверь токен и лимит запросов (код ")+e.code+")";}
+            catch(Exception e){error=tr("Recognition failed. Check network and playback.","Не удалось распознать. Проверь сеть и воспроизведение.");}
+            finally{source.cancel(clip);}
+            final Track result=found;final String message=error;
+            runOnUiThread(()->{
+                if(isDestroyed()||generation!=recognitionGeneration)return;
+                recognizing=false;captureSource=null;captureRequest=null;
+                if(result!=null&&selected!=null&&selected.id.equals(station.id)){recognizedTrack=result;recognizedStation=station.id;}
+                updatePlayer();
+                if(isFinishing()||!resumed)return;
+                if(message!=null){new AlertDialog.Builder(this).setTitle(tr("Recognition","Распознавание")).setMessage(message).setPositiveButton(android.R.string.ok,null).show();return;}
+                if(result==null){new AlertDialog.Builder(this).setTitle(tr("No match","Трек не найден")).setMessage(tr("Try another part of the song. Rare tracks may not be in the database.","Попробуй другой фрагмент. Редких треков может не быть в базе.")).setPositiveButton(android.R.string.ok,null).show();return;}
+                new AlertDialog.Builder(this).setTitle(tr("Track recognized","Трек распознан")).setMessage(result.display()+"\n"+station.name)
+                    .setPositiveButton(tr("♡ Save","♡ Сохранить"),(d,n)->{savedTracks.put(result.key(),result);persistTracks();updatePlayer();})
+                    .setNeutralButton(tr("Find","Найти"),(d,n)->trackActions(result))
+                    .setNegativeButton(android.R.string.cancel,null).show();
+            });
+        });
     }
     private void saveCurrentTrack(){
         if(currentTrack==null)return;
@@ -463,6 +544,7 @@ public class MainActivity extends Activity {
         }
     }
     @Override protected void onDestroy(){
+        cancelRecognition();recognitionIo.shutdownNow();
         if(future!=null)MediaController.releaseFuture(future);
         io.shutdownNow();clicks.shutdownNow();super.onDestroy();
     }

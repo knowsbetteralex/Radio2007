@@ -26,6 +26,11 @@ A native Android player for alternative rock, emo, screamo, metal, punk, hardcor
 - Информация о станции, сайт, битрейт, язык. Долгое нажатие или ⋮ открывает избранное и корзину станции. Сердечко у трека сохраняет композицию отдельно; доступны поиски на агрегаторах.
 - Глобус с взаимными фильтрами жанра и географии, выбором страны, региона и области 35 км; реальные визуализации и системные пресеты эквалайзера.
 
+## Song recognition / Распознавание треков
+Play a station and tap ♫? beside the track heart. On first use, enter your own AudD API token from https://dashboard.audd.io/. The app sends ten seconds of decoded radio audio (not the microphone) to https://api.audd.io/ only upon request. AudD may charge for requests; check https://audd.io/pricing/. A match can be saved or searched on music platforms. No audio clip is written to storage; the token is kept in private non-backup storage. Manage or remove it via ⋮ → Song recognition settings.
+
+Включите станцию и нажмите ♫? рядом с сердечком трека. При первом запуске введите личный API-токен AudD (https://dashboard.audd.io/). По нажатию отправляется десятисекундный фрагмент декодированного радиопотока, не микрофона. AudD может тарифицировать запросы. Найденный трек можно сохранить или найти на агрегаторе. Звук не записывается на диск; токен находится в приватном хранилище без бэкапа. Изменить/удалить токен: ⋮ → Настройки распознавания.
+
 ## Build / Сборка
 Java 17, Android SDK 35, Gradle 8.9, Android Gradle Plugin 8.7.3.
 Run `gradle :app:assembleDebug` or use the Android GitHub Actions workflow.
