@@ -1,5 +1,13 @@
 # Changelog / История версий
 
+## 0.4.0
+- Installed Shazam as the default recognition option, AudD still available; remember selection, long-press ♫? to choose again.
+- Receive text shares from Shazam, confirm artist/title, save to track favorites; best-effort public song-page lookup for Shazam links.
+- No private Shazam API: open Shazam, tap recognition, share the result back to Radio2007.
+- Shazam по умолчанию, AudD как альтернатива; запоминание выбора, смена долгим нажатием ♫?.
+- Импорт результата через «Поделиться» → Radio2007, проверка исполнителя и названия, сохранение в избранное; получение данных по публичной ссылке при возможности.
+- Открытие Shazam без закрытого API: кнопку распознавания нужно нажать в Shazam, результат вернуть через «Поделиться».
+
 ## 0.3.0
 - Recognize a playing song with ♫? using a 10-second decoded PCM clip and AudD.
 - No microphone recording; no audio files saved to disk. HTTPS request only on explicit tap.

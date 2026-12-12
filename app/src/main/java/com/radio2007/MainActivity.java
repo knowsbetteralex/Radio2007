@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private java.util.concurrent.CompletableFuture<byte[]> captureRequest;
     private RecognitionCapture captureSource;
     private final ExecutorService recognitionIo=Executors.newSingleThreadExecutor();
+    private final ExecutorService shareIo=Executors.newSingleThreadExecutor();
     private TextView trackHeart;
     private SpectrumView spectrum;
     private boolean resumed;
@@ -72,6 +73,7 @@ public class MainActivity extends Activity {
         catalog=new Catalog(this);
         build();
         connect();
+        handleShare(getIntent());
         io.execute(()->{
             List<Station> cached=catalog.cached();
             runOnUiThread(()->{
@@ -154,6 +156,7 @@ public class MainActivity extends Activity {
         song.addView(trackHeart);
         recognizeButton=button("♫?",v->recognizeSong());
         recognizeButton.setContentDescription(tr("Recognize playing song","Распознать играющий трек"));
+        recognizeButton.setOnLongClickListener(v->{recognitionChooser(true);return true;});
         song.addView(recognizeButton);playerPanel.addView(song);
         track.setOnClickListener(v->{if(currentTrack!=null)trackActions(currentTrack);});
         status=txt("",11,skin.muted);playerPanel.addView(status);
@@ -385,7 +388,7 @@ public class MainActivity extends Activity {
     private void persistTracks(){org.json.JSONArray a=new org.json.JSONArray();for(Track t:savedTracks.values())a.put(t.json());prefs.edit().putString("tracks",a.toString()).apply();}
     private void libraryMenu(){
         String[] items={tr("Favorite tracks","Избранные треки")+" ("+savedTracks.size()+")",tr("Trash","Корзина")+" ("+trash.size()+")",tr("Spectrum / sound EQ","Визуализация / эквалайзер"),tr("Song recognition settings","Настройки распознавания")};
-        new AlertDialog.Builder(this).setTitle("Radio2007 ♡").setItems(items,(d,n)->{if(n==0)trackLibrary();else if(n==1)trashLibrary();else if(n==2)chooseSpectrum();else recognitionSettings(false);}).show();
+        new AlertDialog.Builder(this).setTitle("Radio2007 ♡").setItems(items,(d,n)->{if(n==0)trackLibrary();else if(n==1)trashLibrary();else if(n==2)chooseSpectrum();else recognitionMenu();}).show();
     }
     private void stationMenu(Station s){
         String[] items={favorites.contains(s.id)?tr("Remove from favorites","Убрать из избранного"):tr("Add to favorites","В избранное"),tr("Move to trash","В корзину")};
@@ -423,7 +426,7 @@ public class MainActivity extends Activity {
             .setPositiveButton(tr("Save","Сохранить"),(d,n)->{
                 try{
                     RecognitionClient.setToken(this,token.getText().toString());
-                    if(startAfter&&!RecognitionClient.token(this).isEmpty())recognizeSong();
+                    if(startAfter&&!RecognitionClient.token(this).isEmpty())recognizeAudD();
                 }catch(Exception e){Toast.makeText(this,tr("Could not save token","Не удалось сохранить токен"),Toast.LENGTH_LONG).show();}
             }).setNegativeButton(android.R.string.cancel,null).show();
     }
@@ -433,6 +436,107 @@ public class MainActivity extends Activity {
         captureSource=null;captureRequest=null;
     }
     private void recognizeSong(){
+        if(recognizing)return;
+        int choice=prefs.getInt("recognition_method",-1);
+        if(choice==0)launchShazam();else if(choice==1)recognizeAudD();else recognitionChooser(true);
+    }
+    private void recognitionMenu(){
+        String[] options={tr("Recognition method","Способ распознавания"),tr("AudD API token","API-токен AudD"),tr("Import song text / Shazam link","Импорт трека / ссылки Shazam")};
+        new AlertDialog.Builder(this).setTitle(tr("Song recognition","Распознавание трека")).setItems(options,(d,n)->{
+            if(n==0)recognitionChooser(false);
+            else if(n==1)recognitionSettings(false);
+            else pasteSharedSong();
+        }).show();
+    }
+    private void recognitionChooser(boolean run){
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(10),dp(20),dp(8));
+        RadioGroup group=new RadioGroup(this);group.setOrientation(RadioGroup.VERTICAL);
+        RadioButton shazam=new RadioButton(this);shazam.setId(View.generateViewId());shazam.setText(tr("Shazam · installed app","Shazam · установленное приложение"));
+        RadioButton audd=new RadioButton(this);audd.setId(View.generateViewId());audd.setText(tr("AudD · built-in, API token","AudD · встроенное, API-токен"));
+        group.addView(shazam);group.addView(audd);form.addView(group);
+        group.check(prefs.getInt("recognition_method",-1)==1?audd.getId():shazam.getId());
+        TextView hint=new TextView(this);hint.setText(tr("Shazam opens while the radio keeps playing. Tap its recognition button, then Share → Radio2007 to import the song.","Shazam откроется, а радио продолжит играть. Нажми кнопку распознавания в Shazam, затем «Поделиться» → Radio2007 для импорта песни."));form.addView(hint);
+        CheckBox remember=new CheckBox(this);remember.setText(tr("Remember choice","Запомнить выбор"));remember.setChecked(true);form.addView(remember);
+        new AlertDialog.Builder(this).setTitle(tr("Recognition method","Способ распознавания")).setView(form)
+            .setPositiveButton(run?tr("Continue","Продолжить"):tr("Save","Сохранить"),(d,n)->{
+                int choice=group.getCheckedRadioButtonId()==audd.getId()?1:0;
+                prefs.edit().putInt("recognition_method",remember.isChecked()?choice:-1).apply();
+                if(run){if(choice==0)launchShazam();else recognizeAudD();}
+            }).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void launchShazam(){
+        Intent launch=getPackageManager().getLaunchIntentForPackage("com.shazam.android");
+        if(launch==null)launch=getPackageManager().getLaunchIntentForPackage("com.shazam.android.lite");
+        if(launch!=null){
+            try{
+                Toast.makeText(this,tr("Tap Shazam, then Share → Radio2007","Нажми Shazam, затем «Поделиться» → Radio2007"),Toast.LENGTH_LONG).show();
+                startActivity(launch);return;
+            }catch(ActivityNotFoundException|SecurityException ignored){}
+        }
+        new AlertDialog.Builder(this).setTitle("Shazam")
+            .setMessage(tr("Shazam is not installed or cannot be opened. Install it or use AudD.","Shazam не установлен или не открывается. Установи его или используй AudD."))
+            .setPositiveButton(tr("Install","Установить"),(d,n)->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("market://details?id=com.shazam.android")));}
+                catch(ActivityNotFoundException e){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://play.google.com/store/apps/details?id=com.shazam.android")));}catch(ActivityNotFoundException ignored){}}
+            }).setNeutralButton("AudD",(d,n)->recognizeAudD()).setNegativeButton(android.R.string.cancel,null).show();
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);setIntent(intent);handleShare(intent);
+    }
+    private void handleShare(Intent intent){
+        if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction()))return;
+        CharSequence text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        CharSequence subject=intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);
+        String raw=text==null?"":text.toString(), heading=subject==null?"":subject.toString();
+        setIntent(new Intent(this,MainActivity.class).setAction(Intent.ACTION_MAIN));
+        if(raw.isEmpty()&&heading.isEmpty())return;
+        root.post(()->{if(!isFinishing()&&!isDestroyed())importSong(raw,heading);});
+    }
+    private void pasteSharedSong(){
+        EditText text=new EditText(this);text.setHint(tr("Paste the song text or Shazam link","Вставь текст трека или ссылку Shazam"));
+        text.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        new AlertDialog.Builder(this).setTitle(tr("Import song","Импорт трека")).setView(text)
+            .setPositiveButton(tr("Continue","Продолжить"),(d,n)->importSong(text.getText().toString(),""))
+            .setNegativeButton(android.R.string.cancel,null).show();
+    }
+    private void importSong(String raw,String heading){
+        ShazamShare.Parsed parsed=ShazamShare.parse(raw,heading);
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
+        TextView status=new TextView(this);status.setText(tr("Check the artist and song before saving.","Проверь исполнителя и название перед сохранением."));form.addView(status);
+        EditText artist=new EditText(this);artist.setSingleLine(true);artist.setHint(tr("Artist","Исполнитель"));artist.setText(parsed.artist);form.addView(artist);
+        EditText title=new EditText(this);title.setSingleLine(true);title.setHint(tr("Song title","Название трека"));title.setText(parsed.title);form.addView(title);
+        if(!parsed.link.isEmpty()){
+            TextView link=new TextView(this);link.setText(parsed.link);link.setTextColor(skin.accent);link.setMaxLines(2);
+            link.setOnClickListener(v->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(parsed.link)));}catch(ActivityNotFoundException ignored){}});form.addView(link);
+        }
+        if(!raw.trim().isEmpty()){
+            TextView original=new TextView(this);original.setText(raw.length()>600?raw.substring(0,600)+"…":raw);original.setTextSize(11);original.setMaxLines(4);form.addView(original);
+        }
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(tr("Import song","Импорт трека")).setView(form)
+            .setPositiveButton(tr("♡ Save","♡ Сохранить"),null).setNegativeButton(android.R.string.cancel,null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String song=title.getText().toString().trim();if(song.isEmpty()){title.setError(tr("Enter song title","Укажи название трека"));return;}
+            Track t=new Track(artist.getText().toString(),song,parsed.link.isEmpty()?tr("Imported","Импорт"): "Shazam");
+            savedTracks.put(t.key(),t);persistTracks();updatePlayer();dialog.dismiss();
+            Toast.makeText(this,tr("Saved to favorite tracks","Трек сохранён в избранное"),Toast.LENGTH_SHORT).show();
+        });
+        if(!parsed.link.isEmpty()&&(parsed.artist.isEmpty()||parsed.title.isEmpty())){
+            status.setText(tr("Looking up Shazam song details…","Получаю данные трека из Shazam…"));
+            shareIo.execute(()->{
+                ShazamShare.Parsed details=ShazamShare.lookup(parsed.link);
+                runOnUiThread(()->{
+                    if(isDestroyed()||!dialog.isShowing())return;
+                    if(details!=null){
+                        if(artist.getText().toString().trim().isEmpty())artist.setText(details.artist);
+                        if(title.getText().toString().trim().isEmpty())title.setText(details.title);
+                    }
+                    status.setText(tr("Check the fields; fill in missing details if needed.","Проверь поля; при необходимости дополни вручную."));
+                });
+            });
+        }
+    }
+    private void recognizeAudD(){
         if(recognizing||player==null||!player.isPlaying()||selected==null)return;
         String token=RecognitionClient.token(this);
         if(token.isEmpty()){recognitionSettings(true);return;}
@@ -544,7 +648,7 @@ public class MainActivity extends Activity {
         }
     }
     @Override protected void onDestroy(){
-        cancelRecognition();recognitionIo.shutdownNow();
+        cancelRecognition();recognitionIo.shutdownNow();shareIo.shutdownNow();
         if(future!=null)MediaController.releaseFuture(future);
         io.shutdownNow();clicks.shutdownNow();super.onDestroy();
     }
